@@ -1,0 +1,85 @@
+"""Deterministic ICD-11 candidate retrieval baseline."""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Iterable
+
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.preprocessing import normalize
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MMS = ROOT / "data" / "mms-2026-01.json"
+
+
+def load_mms(path: Path = DEFAULT_MMS) -> list[dict]:
+    with path.open(encoding="utf-8") as f:
+        return json.load(f)
+
+
+def clean_text(text: str) -> str:
+    text = text.lower()
+    text = re.sub(r"[^\w.]+", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class ICD11Retriever:
+    """Ranks valid MMS categories using lexical similarity to category titles."""
+
+    def __init__(self, categories: list[dict]):
+        self.categories = categories
+        self.codes = [x["code"] for x in categories]
+        self.titles = [clean_text(x["title"]) for x in categories]
+        self.word = TfidfVectorizer(
+            analyzer="word", ngram_range=(1, 2), sublinear_tf=True,
+            strip_accents="unicode", stop_words="english", min_df=1,
+        )
+        self.char = TfidfVectorizer(
+            analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True,
+            strip_accents="unicode", min_df=1,
+        )
+        self.word_matrix = normalize(self.word.fit_transform(self.titles))
+        self.char_matrix = normalize(self.char.fit_transform(self.titles))
+
+    def predict(self, text: str, k: int = 3) -> list[str]:
+        query = clean_text(text)
+        if not query:
+            return []
+        w = self.word.transform([query])
+        c = self.char.transform([query])
+        # Word features capture clinical terms; character features tolerate spelling
+        # variants, inflections and some transcription noise.
+        scores = (self.word_matrix @ w.T).toarray().ravel() * 0.65
+        scores += (self.char_matrix @ c.T).toarray().ravel() * 0.35
+        # Prefer leaf categories on exact score ties; the scorer requires specificity.
+        leaf = np.array([bool(x.get("leaf")) for x in self.categories])
+        scores += leaf.astype(float) * 1e-8
+        order = np.argsort(-scores, kind="stable")[:k]
+        return [self.codes[i] for i in order]
+
+
+def predict_file(input_path: Path, output_path: Path, mms_path: Path = DEFAULT_MMS) -> None:
+    retriever = ICD11Retriever(load_mms(mms_path))
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with input_path.open(encoding="utf-8") as src, output_path.open("w", encoding="utf-8") as dst:
+        for line in src:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            codes = retriever.predict(row.get("text", ""), 3)
+            dst.write(json.dumps({"id": row["id"], "codes": codes}, ensure_ascii=False) + "\n")
+            dst.flush()
+
+
+def main(argv: Iterable[str] | None = None) -> None:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 2:
+        raise SystemExit("usage: python -m src.coder INPUT.jsonl OUTPUT.jsonl")
+    predict_file(Path(args[0]), Path(args[1]))
+
+
+if __name__ == "__main__":
+    main()
