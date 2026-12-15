@@ -20,6 +20,32 @@ def load_mms(path: Path = DEFAULT_MMS) -> list[dict]:
         return json.load(f)
 
 
+def extract_focus_text(text: str) -> str:
+    """Prefer an explicitly documented assessment/diagnosis over the whole note.
+
+    The parser is deliberately conservative: it extracts labelled assessment
+    lines first, then diagnosis-bearing sentences. If no signal is found, the
+    complete note remains available to the retriever.
+    """
+    labelled = re.findall(
+        r"(?im)(?:^|\n)\s*(?:A|Assessment|Imp|Impression|Dx|Diagnosis)"
+        r"\s*[:=-]\s*([^\n]+)",
+        text,
+    )
+    if labelled:
+        return " ".join(labelled)
+
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
+    diagnosis_signal = re.compile(
+        r"\b(dx|diagnos|impression|assessment|likely|consistent with|"
+        r"confirmed|acute exacerbation|this is|this looks like|"
+        r"so (?:he|she|you) (?:has|have)|we call it|what we call)\b",
+        re.IGNORECASE,
+    )
+    selected = [sentence for sentence in sentences if diagnosis_signal.search(sentence)]
+    return " ".join(selected) if selected else text
+
+
 def clean_text(text: str) -> str:
     text = text.lower()
     text = re.sub(r"[^\w.]+", " ", text, flags=re.UNICODE)
@@ -46,14 +72,23 @@ class ICD11Retriever:
 
     def predict(self, text: str, k: int = 3) -> list[str]:
         query = clean_text(text)
+        focused = clean_text(extract_focus_text(text))
         if not query:
             return []
-        w = self.word.transform([query])
-        c = self.char.transform([query])
+        # Diagnosis-focused matching reduces distraction from symptoms, negations,
+        # medication lists and unrelated history. The full note remains a fallback
+        # signal for notes without a clean assessment section.
+        full_word = self.word.transform([query])
+        focus_word = self.word.transform([focused])
+        full_char = self.char.transform([query])
+        focus_char = self.char.transform([focused])
+        word_scores = (self.word_matrix @ focus_word.T).toarray().ravel() * 0.75
+        word_scores += (self.word_matrix @ full_word.T).toarray().ravel() * 0.25
+        char_scores = (self.char_matrix @ focus_char.T).toarray().ravel() * 0.65
+        char_scores += (self.char_matrix @ full_char.T).toarray().ravel() * 0.35
         # Word features capture clinical terms; character features tolerate spelling
         # variants, inflections and some transcription noise.
-        scores = (self.word_matrix @ w.T).toarray().ravel() * 0.65
-        scores += (self.char_matrix @ c.T).toarray().ravel() * 0.35
+        scores = word_scores * 0.75 + char_scores * 0.25
         # Prefer leaf categories on exact score ties; the scorer requires specificity.
         leaf = np.array([bool(x.get("leaf")) for x in self.categories])
         scores += leaf.astype(float) * 1e-8

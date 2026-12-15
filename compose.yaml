@@ -1,0 +1,7 @@
+services:
+  coder:
+    build: .
+    volumes:
+      - ./data:/app/data:ro
+      - ./in:/in:ro
+      - ./out:/out
