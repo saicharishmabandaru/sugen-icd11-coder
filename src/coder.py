@@ -33,7 +33,8 @@ def extract_focus_text(text: str) -> str:
         text,
     )
     if labelled:
-        return " ".join(labelled)
+        focus = " ".join(labelled)
+        return remove_excluded_conditions(focus)
 
     sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
     diagnosis_signal = re.compile(
@@ -43,13 +44,59 @@ def extract_focus_text(text: str) -> str:
         re.IGNORECASE,
     )
     selected = [sentence for sentence in sentences if diagnosis_signal.search(sentence)]
-    return " ".join(selected) if selected else text
+    focus = " ".join(selected) if selected else text
+    return remove_excluded_conditions(focus)
 
 
 def clean_text(text: str) -> str:
     text = text.lower()
     text = re.sub(r"[^\w.]+", " ", text, flags=re.UNICODE)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def remove_excluded_conditions(text: str) -> str:
+    """Remove clauses that explicitly rule out a condition."""
+
+    pattern = (
+        r"[,;.]\s*[^,;.]*"
+        r"\b(?:excluded|ruled out|not suspected)\b"
+        r"[^,;.]*"
+    )
+
+    return re.sub(pattern, "", text, flags=re.IGNORECASE).strip()
+
+
+def expand_clinical_terms(text: str) -> str:
+    """Add common clinical synonyms and abbreviations to the search text."""
+
+    synonyms = {
+        "chickenpox": "varicella",
+        "vaginal thrush": "vulvovaginal candidosis",
+        "jiggers": "tungiasis",
+        "urinary bilharzia": "schistosomiasis due to schistosoma haematobium",
+        "frozen shoulder": "adhesive capsulitis of shoulder",
+        "gord": "gastro oesophageal reflux disease",
+        "pid": "pelvic inflammatory disease",
+        "tinea capitis": "dermatophytosis of scalp",
+        "graves disease": "thyrotoxicosis with diffuse goitre",
+        "t2dm": "type 2 diabetes mellitus",
+        "uti": "urinary tract infection",
+        "htn": "hypertension",
+        "dvt": "deep vein thrombosis",
+        "af": "atrial fibrillation",
+        "oa": "osteoarthritis",
+        "sam": "severe acute malnutrition",
+    }
+
+    expanded = text
+
+    # Longer phrases are processed first to avoid partial replacements.
+    for term in sorted(synonyms, key=len, reverse=True):
+        replacement = synonyms[term]
+        pattern = r"\b" + re.escape(term) + r"\b"
+        expanded = re.sub(pattern, f"{term} {replacement}", expanded)
+
+    return expanded
 
 
 class ICD11Retriever:
@@ -71,8 +118,10 @@ class ICD11Retriever:
         self.char_matrix = normalize(self.char.fit_transform(self.titles))
 
     def predict(self, text: str, k: int = 3) -> list[str]:
-        query = clean_text(text)
-        focused = clean_text(extract_focus_text(text))
+        query = clean_text(expand_clinical_terms(text))
+        focused = clean_text(
+            expand_clinical_terms(extract_focus_text(text))
+        )
         if not query:
             return []
         # Diagnosis-focused matching reduces distraction from symptoms, negations,
