@@ -1,4 +1,4 @@
-"""BM25 + TF-IDF + ICD-11 hierarchy retrieval experiment."""
+"""Clinical v5: BM25 + TF-IDF + hierarchy + clinical evidence reranking."""
 from __future__ import annotations
 import json, re, sys
 from pathlib import Path
@@ -47,6 +47,26 @@ def expand_clinical_terms(text: str) -> str:
         'acute cervical lymph node infection':'acute lymphadenitis','cystitis in pregnancy':'infections of bladder in pregnancy',
         'gestational diabetes':'diabetes mellitus arising in pregnancy','pet with severe features':'severe pre eclampsia',
         'low sugar episode':'hypoglycaemia in the context of diabetes mellitus','heart failure is congested':'congestive heart failure',
+        'asthma attack':'asthma exacerbation',
+        'moderate asthma attack':'moderate asthma with acute exacerbation',
+        'community acquired pneumonia':'pneumonia organism unspecified',
+        'community-acquired pneumonia':'pneumonia organism unspecified',
+        'who clinical stage 1':'hiv disease clinical stage 1',
+        'acute gout':'gout unspecified',
+        'stage 2 hypertension':'combined diastolic and systolic hypertension',
+        'anaphylaxis peanut':'anaphylaxis due to allergic reaction to food',
+        'peanut anaphylaxis':'anaphylaxis due to allergic reaction to food',
+        'primigravida':'first pregnancy',
+        'low risk pregnancy':'supervision of normal first pregnancy',
+        'diabetes that has come with the pregnancy':'diabetes mellitus arising in pregnancy',
+        'primary hypothyroidism':'acquired hypothyroidism',
+        'cervical lymph node infection':'acute lymphadenitis',
+        'obesity in adults':'obesity in adults',
+        'htn stage 2':'combined diastolic and systolic hypertension',
+        'low risk':'supervision of normal pregnancy',
+        'primigravida':'supervision of normal first pregnancy',
+        'peanut':'allergic reaction to food',
+        'bmi 34':'obesity in adults',
     }
     out=text
     for term in sorted(synonyms,key=len,reverse=True):
@@ -95,7 +115,7 @@ class ICD11Retriever:
         qweights=np.asarray(q.toarray()).ravel()
         return np.asarray(self.bm25_matrix @ (self.idf*qweights)).ravel()
 
-    def predict(self,text,k=3,bm25_weight=0.70,parent_weight=0.50):
+    def predict(self,text,k=3,bm25_weight=0.70,parent_weight=0.40,evidence_weight=0.20):
         query=clean_text(expand_clinical_terms(text))
         focused=clean_text(expand_clinical_terms(extract_focus_text(text)))
         if not query: return []
@@ -108,22 +128,33 @@ class ICD11Retriever:
         scores=(1-bm25_weight)*tfidf+bm25_weight*bm
         base=scores.copy(); valid=self.parent_indices>=0
         scores[valid]+=parent_weight*base[self.parent_indices[valid]]
+        # Clinical evidence reranking: reward candidate titles whose terms are
+        # explicitly supported by the diagnosis-focused note. This is a small
+        # additive signal; retrieval remains driven by BM25 + TF-IDF.
+        focus_tokens=set(re.findall(r'[a-z0-9]+',focused))
+        evidence=np.zeros(len(self.codes),dtype=np.float32)
+        for i,title in enumerate(self.titles):
+            title_tokens=set(re.findall(r'[a-z0-9]+',title))
+            overlap=len(focus_tokens & title_tokens)
+            evidence[i]=0.65*overlap/max(1,len(title_tokens))+0.35*overlap/max(1,len(focus_tokens))
+        scores+=evidence_weight*evidence
         scores+=self.leaf.astype(float)*1e-8
         order=np.argsort(-scores,kind='stable')[:k]
         return [self.codes[i] for i in order]
 
-def predict_file(input_path,output_path,mms_path=DEFAULT_MMS,bm25_weight=0.70,parent_weight=0.50):
+def predict_file(input_path,output_path,mms_path=DEFAULT_MMS,bm25_weight=0.70,parent_weight=0.40,evidence_weight=0.20):
     retriever=ICD11Retriever(load_mms(mms_path)); output_path.parent.mkdir(parents=True,exist_ok=True)
     with input_path.open(encoding='utf-8') as src, output_path.open('w',encoding='utf-8') as dst:
         for line in src:
             if not line.strip(): continue
-            row=json.loads(line); codes=retriever.predict(row.get('text',''),3,bm25_weight,parent_weight)
+            row=json.loads(line); codes=retriever.predict(row.get('text',''),3,bm25_weight,parent_weight,evidence_weight)
             dst.write(json.dumps({'id':row['id'],'codes':codes},ensure_ascii=False)+'\n')
 
 def main(argv: Iterable[str]|None=None):
     args=list(sys.argv[1:] if argv is None else argv)
-    if len(args)<2 or len(args)>4: raise SystemExit('usage: python -m src.coder_bm25_best INPUT.jsonl OUTPUT.jsonl [BM25_WEIGHT] [PARENT_WEIGHT]')
+    if len(args)<2 or len(args)>5: raise SystemExit('usage: python -m src.coder_v5 INPUT.jsonl OUTPUT.jsonl [BM25_WEIGHT] [PARENT_WEIGHT] [EVIDENCE_WEIGHT]')
     w=float(args[2]) if len(args)>=3 else 0.70
-    p=float(args[3]) if len(args)>=4 else 0.50
-    predict_file(Path(args[0]),Path(args[1]),bm25_weight=w,parent_weight=p)
+    p=float(args[3]) if len(args)>=4 else 0.40
+    e=float(args[4]) if len(args)>=5 else 0.20
+    predict_file(Path(args[0]),Path(args[1]),bm25_weight=w,parent_weight=p,evidence_weight=e)
 if __name__=='__main__': main()
