@@ -149,7 +149,7 @@ def _json(txt):
     return out
 
 
-def llm_predict(client, budget, retriever_predict, title_by_code, text, fallback):
+def llm_predict(client, budget, retriever_predict, title_by_code, text, fallback, children=None):
     """retriever_predict(text, k) -> codes. Returns up to 3 valid codes."""
     try:
         info = _json(_call(client, budget, NORMALISE, text[:6000], 400))
@@ -161,6 +161,11 @@ def llm_predict(client, budget, retriever_predict, title_by_code, text, fallback
         for c in fallback:  # keep original retrieval hits in the pool
             if c not in cands:
                 cands.append(c)
+        if children:  # let the model see the more specific children of retrieved parents
+            for c in list(cands[:12]):
+                for ch in children.get(c, [])[:12]:
+                    if ch not in cands and len(cands) < 70:
+                        cands.append(ch)
         listing = "\n".join(f"{c}\t{title_by_code[c]}" for c in cands)
         user = f"NOTE:\n{text[:6000]}\n\nSUMMARY: {extra}\nDETAILS: {details}\n\nCANDIDATES (code<TAB>title):\n{listing}"
         out = _json(_call(client, budget, SELECT, user, 250)).get("codes", [])

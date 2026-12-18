@@ -50,6 +50,11 @@ def main(argv=None):
         print("no API key: retrieval-only output", flush=True)
         return
     budget, t0 = llm_rerank.new_budget(client), time.time()
+    children = {}
+    r = model.retriever
+    for i, p in enumerate(r.parent_indices):
+        if p >= 0:
+            children.setdefault(r.codes[p], []).append(r.codes[i])
     fb = dict(preds)
 
     def work(r):
@@ -57,7 +62,7 @@ def main(argv=None):
             return r["id"], fb[r["id"]]
         return r["id"], llm_rerank.llm_predict(
             client, budget, lambda t, k: model.retriever.predict(t, k=k), titles,
-            r.get("text", "") or "", fb[r["id"]])
+            r.get("text", "") or "", fb[r["id"]], children)
 
     done = 0
     with ThreadPoolExecutor(max_workers=int(os.environ.get("CODER_WORKERS", "8"))) as ex:
