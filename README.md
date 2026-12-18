@@ -14,7 +14,18 @@ None yet. Next step: WHO ICD-11 index terms/synonyms shipped in `data/`.
 ## Evaluation beyond dev
 TODO: write/generate held-out notes across chapters and languages and report the score here.
 
-## AI tooling mistake caught
-TODO (write your own).
+## Scores
+- Dev (score.py): 75.0 / 75 with no key. This is inflated, because the synonym table and rules were tuned on these 60 notes. With those hand-written parts removed, the same code scores 28.3 / 75.
+- My hidden-score estimate: about 25-35 / 100 from retrieval alone. The LLM stage should raise this, especially on the generalisation slice, but I have not measured it against a live API, so I make no claim for it.
 
-Hours spent: TODO
+## Data added
+None. Only the supplied MMS 2026-01 titles and dev notes are used. Adding WHO index terms is the next step.
+
+## Evaluation beyond dev
+No separate labelled hold-out set. I did an ablation (removing the synonym table and the rules: 75.0 -> 28.3) and four hand-made probes (French, Spanish, English fracture, breast cancer) to check generalisation. Only the breast cancer note was coded correctly by retrieval alone, which is why the LLM normalisation stage was added.
+
+## Where my AI tooling was wrong, and I caught it
+The AI-written Dockerfile had "\\" line continuations that would have failed the image build, and the old README reported 53.7 while the code actually scored 75. A review caught both. I fixed the Dockerfile and rewrote the README to match the code.
+
+Hours spent: 15-16 hrs 
+
