@@ -52,3 +52,12 @@ Decision: claude-haiku-4-5 normalises the note to English terms (handles other l
 
 ## 2026-12-18 - Cleanup (42c18fc)
 Decision: removed three unused coder variants, repaired tests, forwarded API keys and proxy in compose.yaml.
+
+## 2026-12-18 - Held-out evaluation set (a9d97bf)
+Decision: write 50 held-out notes (14 other languages/chapters) to measure beyond the tuned dev set. Evidence: retrieval-only 59.9/100 vs dev 75/75. Revisit: notes were written by me, probably easier than hidden ones.
+
+## 2026-12-18 - Provider-agnostic LLM stage (commits 04d8801, 5582e94)
+Decision: support Anthropic or any OpenAI-compatible API, with timeout, retry, 429 handling, truncated-JSON salvage and a budget guard. Reason: no payment method, so I tested with Groq. Evidence: first runs fell back silently, so errors are now printed.
+
+## 2026-12-18 - LLM stage measured on held-out (Groq)
+Evidence: 59.9 -> 65.0 / 100 (core 52.8 -> 54.9, other 7.1 -> 10.1) with a small model. Revisit: measure with Claude Haiku; add WHO index terms; remove dev-specific rules.
