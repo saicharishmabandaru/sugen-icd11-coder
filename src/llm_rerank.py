@@ -58,7 +58,8 @@ class OpenAIClient:
         base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         self.url = base + "/chat/completions"
         self.key = os.environ["OPENAI_API_KEY"]
-        self.http = httpx.Client(timeout=30.0)
+        self.http = httpx.Client(timeout=float(os.environ.get("CODER_TIMEOUT", "30")))
+        self.httpx = httpx
 
     def complete(self, system, user, max_tokens):
         last = None
@@ -80,6 +81,9 @@ class OpenAIClient:
                 d = r.json()
                 u = d.get("usage", {})
                 return d["choices"][0]["message"]["content"], u.get("prompt_tokens", 1500), u.get("completion_tokens", 100)
+            except self.httpx.TimeoutException as e:
+                last = e
+                continue  # slow reply: retry
             except Exception as e:  # noqa: BLE001
                 last = e
                 break  # only 429/5xx are retried (handled above); anything else will not improve
