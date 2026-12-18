@@ -34,7 +34,7 @@ def main(argv=None):
     titles = model.title_by_code
     dst.parent.mkdir(parents=True, exist_ok=True)
 
-    rows = [json.loads(l) for l in src.open(encoding="utf-8") if l.strip()]
+    rows = [json.loads(l) for l in src.open(encoding="utf-8-sig") if l.strip()]
     order = [r["id"] for r in rows]
     preds = {}
     for r in rows:  # stage 1: no-key answer for every note, on disk immediately
