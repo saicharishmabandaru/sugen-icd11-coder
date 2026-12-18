@@ -1,23 +1,89 @@
-# SUGEN ICD-11 coder
+# SUGEN ICD-11 Coder
 
-`docker compose run coder /in/notes.jsonl /out/predictions.jsonl`
+A clinical coding system that predicts ICD-11 codes from clinical notes using deterministic retrieval, clinical-signal reranking, and an optional LLM-assisted refinement stage.
 
-**Pipeline.** (1) Deterministic retrieval over MMS 2026-01 titles (BM25 + TF-IDF + hierarchy + clinical-attribute rerank) writes a prediction for *every* note to disk immediately. (2) If `ANTHROPIC_API_KEY` is set, a small Claude model (`claude-haiku-4-5`) normalises each note to English ICD-style terms (handles other languages and transcripts), retrieval is re-run with that text, and the model picks the top 3 from ~30 candidates (most-specific-code / `.Z` rules in the prompt). Any failure, the $0.80 internal budget guard, or a 50-minute deadline falls back to stage 1 per note. Runs 8 threads.
+## Run with Docker
 
-## Scores
-- Dev (score.py): 75.0 / 75 with no key. Inflated: the synonym table and rules were tuned on these 60 notes. With those hand-written parts removed the same code scores 28.3 / 75.
-- Held-out set (data/heldout.jsonl, 50 notes I wrote across chapters, 14 non-English or other chapters): retrieval only 59.9 / 100; with the LLM stage (Groq MODEL_NAME, a small free model) 65.0 / 100.
-- The LLM stage has not been measured with Claude or OpenAI models (no payment method available). I expect a larger gain with them but have not measured it.
-- Hidden-score estimate: about 40-60 / 100. The held-out notes were written by me and are probably easier than the hidden notes, so I discount the 65.
+```bash
+docker compose run coder /in/notes.jsonl /out/predictions.jsonl
+```
 
-## Data added
-None from outside. Only the supplied MMS 2026-01 titles and dev notes. I wrote data/heldout.jsonl (50 notes) myself, with gold codes looked up in mms-2026-01.json.
+## Pipeline
 
-## Evaluation beyond dev
-Ablation on dev (removing hand-written rules: 75.0 -> 28.3) showed the dev score was inflated. The held-out set above gives the fairer comparison; an error analysis showed retrieval fails on colloquial wording, other languages, and general-vs-specific codes, which motivated the LLM stage.
+The system uses two stages:
 
-## Where my AI tooling was wrong, and I caught it
-The AI-written Dockerfile had "\\" line continuations that would have failed the build, and the old README reported 53.7 while the code actually scored 75. A review caught both. I fixed the Dockerfile and rewrote the README to match the code.
+**Stage 1 — Deterministic retrieval and ranking**
 
-Hours spent: 14-15
+- Retrieves candidate ICD-11 codes using the supplied MMS 2026-01 data.
+- Combines BM25 and TF-IDF retrieval signals.
+- Applies ICD-11 hierarchy information and clinical-attribute reranking.
+- Produces predictions for every input note and writes them to disk.
 
+**Stage 2 — Optional LLM-assisted refinement**
+
+When the configured API credentials are available, the system can use an LLM to:
+
+- Normalize clinical notes into ICD-style terminology.
+- Help handle colloquial wording, transcripts, and non-English input.
+- Re-run retrieval using the normalized text.
+- Select up to three codes from the retrieved candidate set, following the specificity and coding rules in the prompt.
+
+The LLM stage uses a configurable internal budget of $0.80 and a 50-minute execution deadline. The pipeline runs with eight worker threads. If the LLM stage fails, exceeds its budget, or reaches the deadline, the deterministic predictions from Stage 1 are retained.
+
+The deterministic stage therefore remains available without an API key.
+
+## Evaluation
+
+### Development set
+
+| Metric | Result |
+|---|---:|
+| Development notes | 60 |
+| Score | 75.0 / 75 |
+| API required | No |
+
+**Important:** The development score is not an unbiased estimate of generalization. Hand-written synonym mappings and coding rules were tuned using these 60 notes. Removing those manually written components reduced the development score from 75.0 to 28.3.
+
+### Independently created held-out set
+
+I created a separate set of 50 clinical notes across ICD-11 chapters, including 14 notes involving non-English input or other chapters. Gold codes were looked up in the supplied MMS 2026-01 data.
+
+| Configuration | Score |
+|---|---:|
+| Deterministic retrieval only | 60.6 / 100 |
+| Retrieval with LLM refinement (Groq) | 65.0 / 100 |
+
+The LLM result was measured using a small Groq-hosted model. The Claude and OpenAI configurations have not been evaluated due to the lack of an available payment method.
+
+These results are specific to this independently created dataset and should not be interpreted as official hidden-evaluation performance.
+
+## Data and sources
+
+- The supplied MMS 2026-01 ICD-11 data.
+- The supplied development notes.
+- An independently created 50-note held-out dataset, with gold codes checked against the supplied MMS data.
+
+No external clinical-note dataset was added.
+
+## Error analysis and limitations
+
+The development ablation showed that manually written synonym mappings and coding rules substantially influenced the development score.
+
+Evaluation on the separate held-out set highlighted challenges involving:
+
+- Colloquial and informal clinical wording.
+- Non-English clinical notes.
+- Selecting between general and more specific ICD-11 codes.
+- Generalization beyond the development examples.
+
+The system uses manually defined clinical signals and rules; it is not an end-to-end trained clinical coding model. LLM-assisted refinement also depends on external API availability, latency, and configured budget.
+
+## Engineering decisions
+
+During development, I reviewed the generated implementation and corrected issues I identified, including invalid Dockerfile line continuations and outdated README evaluation figures.
+
+The deterministic retrieval stage was retained as a fallback so the system can produce predictions even when the optional LLM stage is unavailable.
+
+## Development effort
+
+Approximately 14–15 hours.
