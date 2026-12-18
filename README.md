@@ -20,11 +20,4 @@ Ablation on dev (removing hand-written rules: 75.0 -> 28.3) showed the dev score
 The AI-written Dockerfile had "\\" line continuations that would have failed the build, and the old README reported 53.7 while the code actually scored 75. A review caught both. I fixed the Dockerfile and rewrote the README to match the code.
 
 Hours spent: 14-15
-## Evaluation beyond dev
-No separate labelled hold-out set. I did an ablation (removing the synonym table and the rules: 75.0 -> 28.3) and four hand-made probes (French, Spanish, English fracture, breast cancer) to check generalisation. Only the breast cancer note was coded correctly by retrieval alone, which is why the LLM normalisation stage was added.
-
-## Where my AI tooling was wrong, and I caught it
-The AI-written Dockerfile had "\\" line continuations that would have failed the image build, and the old README reported 53.7 while the code actually scored 75. A review caught both. I fixed the Dockerfile and rewrote the README to match the code.
-
-Hours spent: 15-16 hrs 
 
