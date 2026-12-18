@@ -10,44 +10,98 @@ import re
 import threading
 import time
 
-MODEL = os.environ.get("CODER_MODEL", "claude-haiku-4-5")
-# USD per million tokens (haiku 4.5). Override via env if the model changes.
-PRICE_IN = float(os.environ.get("CODER_PRICE_IN", "1.0"))
-PRICE_OUT = float(os.environ.get("CODER_PRICE_OUT", "5.0"))
-BUDGET_USD = float(os.environ.get("CODER_BUDGET", "0.80"))  # hard limit is $1
 N_CAND = 30
+BUDGET_USD = float(os.environ.get("CODER_BUDGET", "0.80"))  # hard limit is $1
+# USD per million tokens (input, output). Defaults per provider; override via env.
+PRICES = {"anthropic": (1.0, 5.0), "openai": (0.15, 0.60)}
+DEFAULT_MODEL = {"anthropic": "claude-haiku-4-5", "openai": "gpt-4o-mini"}
 
 
 class Budget:
-    def __init__(self, limit=BUDGET_USD):
+    def __init__(self, limit=BUDGET_USD, price_in=1.0, price_out=5.0):
         self.limit, self.spent, self.lock = limit, 0.0, threading.Lock()
+        self.pi = float(os.environ.get("CODER_PRICE_IN", price_in))
+        self.po = float(os.environ.get("CODER_PRICE_OUT", price_out))
 
     def ok(self, est_in=2500, est_out=150):
         with self.lock:
-            return self.spent + (est_in * PRICE_IN + est_out * PRICE_OUT) / 1e6 <= self.limit
+            return self.spent + (est_in * self.pi + est_out * self.po) / 1e6 <= self.limit
 
     def add(self, tin, tout):
         with self.lock:
-            self.spent += (tin * PRICE_IN + tout * PRICE_OUT) / 1e6
+            self.spent += (tin * self.pi + tout * self.po) / 1e6
+
+
+class AnthropicClient:
+    provider = "anthropic"
+
+    def __init__(self, model):
+        import anthropic
+        self.model = model
+        self.c = anthropic.Anthropic(timeout=30.0, max_retries=2)  # SDK honours HTTPS_PROXY
+
+    def complete(self, system, user, max_tokens):
+        r = self.c.messages.create(model=self.model, max_tokens=max_tokens, temperature=0,
+                                   system=system, messages=[{"role": "user", "content": user}])
+        text = "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
+        return text, r.usage.input_tokens, r.usage.output_tokens
+
+
+class OpenAIClient:
+    """Any OpenAI-compatible chat API (OpenAI, Groq, ...). Uses httpx, which honours HTTPS_PROXY."""
+    provider = "openai"
+
+    def __init__(self, model):
+        import httpx
+        self.model = model
+        base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        self.url = base + "/chat/completions"
+        self.key = os.environ["OPENAI_API_KEY"]
+        self.http = httpx.Client(timeout=30.0)
+
+    def complete(self, system, user, max_tokens):
+        last = None
+        for attempt in range(3):
+            try:
+                r = self.http.post(self.url, headers={"Authorization": f"Bearer {self.key}"}, json={
+                    "model": self.model, "max_tokens": max_tokens, "temperature": 0,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+                if r.status_code == 429 or r.status_code >= 500:
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                r.raise_for_status()
+                d = r.json()
+                u = d.get("usage", {})
+                return d["choices"][0]["message"]["content"], u.get("prompt_tokens", 1500), u.get("completion_tokens", 100)
+            except Exception as e:  # noqa: BLE001
+                last = e
+                time.sleep(1)
+        raise last
 
 
 def make_client():
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        return None
+    """Anthropic if ANTHROPIC_API_KEY is set, else OpenAI-compatible if OPENAI_API_KEY is set, else None."""
     try:
-        import anthropic
-        return anthropic.Anthropic(timeout=30.0, max_retries=2)  # SDK honours HTTPS_PROXY
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            return AnthropicClient(os.environ.get("CODER_MODEL", DEFAULT_MODEL["anthropic"]))
+        if os.environ.get("OPENAI_API_KEY"):
+            return OpenAIClient(os.environ.get("CODER_MODEL", DEFAULT_MODEL["openai"]))
     except Exception:
         return None
+    return None
+
+
+def new_budget(client):
+    pi, po = PRICES.get(getattr(client, "provider", "anthropic"), (1.0, 5.0))
+    return Budget(price_in=pi, price_out=po)
 
 
 def _call(client, budget, system, user, max_tokens):
     if not budget.ok():
         return None
-    r = client.messages.create(model=MODEL, max_tokens=max_tokens, temperature=0,
-                               system=system, messages=[{"role": "user", "content": user}])
-    budget.add(r.usage.input_tokens, r.usage.output_tokens)
-    return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
+    text, tin, tout = client.complete(system, user, max_tokens)
+    budget.add(tin, tout)
+    return text
 
 
 NORMALISE = (

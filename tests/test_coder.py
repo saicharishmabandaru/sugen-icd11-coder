@@ -25,27 +25,17 @@ def test_empty_text_returns_no_candidates():
     assert retriever.predict("   ") == []
 
 
-class _Usage:
-    input_tokens, output_tokens = 1000, 100
-
-
-class _Resp:
-    usage = _Usage()
-
-    def __init__(self, text):
-        self.content = [type("B", (), {"type": "text", "text": text})()]
-
-
 class _FakeClient:
+    provider = "anthropic"
+
     def __init__(self):
-        self.messages = self
         self.n = 0
 
-    def create(self, **kw):
+    def complete(self, system, user, max_tokens):
         self.n += 1
         if self.n % 2 == 1:
-            return _Resp('{"diagnosis_en": "migraine with aura", "synonyms": [], "details": "none stated"}')
-        return _Resp('{"codes": ["8A80.1Z", "NOT-A-CODE"]}')
+            return '{"diagnosis_en": "migraine with aura", "synonyms": [], "details": "none stated"}', 1000, 100
+        return '{"codes": ["8A80.1Z", "NOT-A-CODE"]}', 1000, 100
 
 
 def test_llm_path_returns_valid_codes_and_pads():

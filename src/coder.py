@@ -49,7 +49,7 @@ def main(argv=None):
     if client is None:
         print("no API key: retrieval-only output", flush=True)
         return
-    budget, t0 = llm_rerank.Budget(), time.time()
+    budget, t0 = llm_rerank.new_budget(client), time.time()
     fb = dict(preds)
 
     def work(r):
