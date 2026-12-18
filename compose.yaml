@@ -1,7 +1,11 @@
 services:
   coder:
     build: .
+    environment:
+      - ANTHROPIC_API_KEY
+      - OPENAI_API_KEY
+      - HTTPS_PROXY
+      - https_proxy
     volumes:
-      - ./data:/app/data:ro
       - ./in:/in:ro
       - ./out:/out
