@@ -131,14 +131,28 @@ SELECT = (
 
 
 def _json(txt):
-    m = re.search(r"\{.*\}", txt or "", re.S)
-    return json.loads(m.group(0)) if m else {}
+    """Parse a JSON reply; salvage fields from truncated or messy output."""
+    txt = txt or ""
+    m = re.search(r"\{.*\}", txt, re.S)
+    if m:
+        try:
+            return json.loads(m.group(0))
+        except Exception:
+            pass
+    out = {}
+    d = re.search(r'"diagnosis_en"\s*:\s*"([^"]+)', txt)
+    if d:
+        out["diagnosis_en"] = d.group(1)
+    c = re.search(r'"codes"\s*:\s*\[([^\]]*)', txt)
+    if c:
+        out["codes"] = re.findall(r'"([^"]+)"', c.group(1))
+    return out
 
 
 def llm_predict(client, budget, retriever_predict, title_by_code, text, fallback):
     """retriever_predict(text, k) -> codes. Returns up to 3 valid codes."""
     try:
-        info = _json(_call(client, budget, NORMALISE, text[:6000], 200))
+        info = _json(_call(client, budget, NORMALISE, text[:6000], 400))
         extra = " ".join([info.get("diagnosis_en", "")] + list(info.get("synonyms", []))[:3])
         details = info.get("details", "")
         # Retrieve with the English normalisation, plus the original note as fallback context.
@@ -149,7 +163,7 @@ def llm_predict(client, budget, retriever_predict, title_by_code, text, fallback
                 cands.append(c)
         listing = "\n".join(f"{c}\t{title_by_code[c]}" for c in cands)
         user = f"NOTE:\n{text[:6000]}\n\nSUMMARY: {extra}\nDETAILS: {details}\n\nCANDIDATES (code<TAB>title):\n{listing}"
-        out = _json(_call(client, budget, SELECT, user, 120)).get("codes", [])
+        out = _json(_call(client, budget, SELECT, user, 250)).get("codes", [])
         picked = []
         for c in out:
             c = str(c).strip()
