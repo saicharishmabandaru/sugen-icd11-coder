@@ -60,7 +60,7 @@ def main(argv=None):
             r.get("text", "") or "", fb[r["id"]])
 
     done = 0
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("CODER_WORKERS", "8"))) as ex:
         for fut in as_completed([ex.submit(work, r) for r in rows]):
             i, codes = fut.result()
             preds[i] = codes
@@ -69,6 +69,8 @@ def main(argv=None):
                 write_atomic(dst, order, preds)
     write_atomic(dst, order, preds)
     print(f"stage 2 done; est. spend ${budget.spent:.3f}", flush=True)
+    if llm_rerank.ERRORS:
+        print(f"WARNING: {len(llm_rerank.ERRORS)} notes fell back to retrieval. First error: {llm_rerank.ERRORS[0]}", flush=True)
 
 
 if __name__ == "__main__":

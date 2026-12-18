@@ -11,6 +11,7 @@ import threading
 import time
 
 N_CAND = 30
+ERRORS = []  # first few exceptions, printed by coder.py
 BUDGET_USD = float(os.environ.get("CODER_BUDGET", "0.80"))  # hard limit is $1
 # USD per million tokens (input, output). Defaults per provider; override via env.
 PRICES = {"anthropic": (1.0, 5.0), "openai": (0.15, 0.60)}
@@ -61,21 +62,27 @@ class OpenAIClient:
 
     def complete(self, system, user, max_tokens):
         last = None
-        for attempt in range(3):
+        for attempt in range(6):
             try:
                 r = self.http.post(self.url, headers={"Authorization": f"Bearer {self.key}"}, json={
                     "model": self.model, "max_tokens": max_tokens, "temperature": 0,
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
                 if r.status_code == 429 or r.status_code >= 500:
-                    time.sleep(2 * (attempt + 1))
+                    try:
+                        wait = float(r.headers.get("retry-after", 2 * (attempt + 1)))
+                    except ValueError:
+                        wait = 2 * (attempt + 1)
+                    time.sleep(min(wait, 30))
+                    last = RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
                     continue
-                r.raise_for_status()
+                if r.status_code >= 400:
+                    raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
                 d = r.json()
                 u = d.get("usage", {})
                 return d["choices"][0]["message"]["content"], u.get("prompt_tokens", 1500), u.get("completion_tokens", 100)
             except Exception as e:  # noqa: BLE001
                 last = e
-                time.sleep(1)
+                break  # only 429/5xx are retried (handled above); anything else will not improve
         raise last
 
 
@@ -156,5 +163,6 @@ def llm_predict(client, budget, retriever_predict, title_by_code, text, fallback
             if c not in picked:
                 picked.append(c)
         return picked[:3]
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        ERRORS.append(repr(e)[:300])
         return fallback
